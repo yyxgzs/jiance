@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>站点连通检测</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+    background: linear-gradient(160deg, #0f172a 0%, #1e293b 100%);
+    color: #e2e8f0;
+    padding: 24px 16px 48px;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+
+  header { text-align: center; margin-bottom: 20px; }
+  header h1 { font-size: 24px; font-weight: 700; letter-spacing: 1px; }
+  header p { margin-top: 8px; font-size: 14px; color: #94a3b8; }
+  .last-update { margin-top: 10px; font-size: 13px; color: #7dd3fc; }
+
+  .stats {
+    display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
+    font-size: 14px; margin-bottom: 24px;
+  }
+  .stat { padding: 10px 18px; border-radius: 12px; background: rgba(255,255,255,0.05); }
+  .stat b { font-size: 18px; }
+  .stat.ok b { color: #34d399; }
+  .stat.bad b { color: #f87171; }
+  .stat.timeout b { color: #fbbf24; }
+  .stat.total b { color: #7dd3fc; }
+  .stat.avg b { color: #a78bfa; }
+
+  .group { margin-bottom: 18px; }
+  .group-title {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 16px; font-weight: 700; color: #e2e8f0;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px; padding: 16px 18px;
+    cursor: pointer; user-select: none;
+  }
+  .group-title::before {
+    content: ''; width: 4px; height: 18px; border-radius: 2px; background: #38bdf8;
+  }
+  .group-title .arrow {
+    margin-left: auto; font-size: 13px; color: #94a3b8; transition: transform .2s;
+  }
+  .group.open .group-title .arrow { transform: rotate(90deg); }
+  .group-title .count { font-size: 12px; font-weight: 500; color: #94a3b8; }
+
+  .list { display: none; flex-direction: column; gap: 12px; margin-top: 12px; }
+  .group.open .list { display: flex; }
+
+  .item {
+    display: flex; align-items: center; gap: 14px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px; padding: 16px 18px;
+    cursor: pointer;
+  }
+  .item:hover { background: rgba(255,255,255,0.09); }
+  .dot {
+    width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto;
+    background: #64748b;
+  }
+  .item.ok .dot { background: #34d399; box-shadow: 0 0 10px #34d39980; }
+  .item.bad .dot { background: #f87171; }
+  .item.timeout .dot { background: #fbbf24; }
+  .item.doing .dot { background: #38bdf8; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  .item-main { flex: 1; min-width: 0; }
+  .item-name { font-size: 16px; font-weight: 700; }
+  .item-hosts { font-size: 12px; color: #94a3b8; margin-top: 3px; }
+  .item-meta { font-size: 13px; color: #94a3b8; white-space: nowrap; text-align: right; }
+  .item-meta .ms { color: #e2e8f0; font-weight: 600; display: block; }
+  .badge {
+    font-size: 12px; padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+  }
+  .badge.ok { background: #34d39922; color: #34d399; }
+  .badge.bad { background: #f8717122; color: #f87171; }
+  .badge.timeout { background: #fbbf2422; color: #fbbf24; }
+  .badge.doing { background: #38bdf822; color: #38bdf8; }
+
+  .btn-row { text-align: center; margin-top: 8px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  button {
+    border: none; border-radius: 12px; padding: 12px 26px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+    background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff;
+  }
+  button:hover { filter: brightness(1.1); }
+  button.ghost { background: rgba(255,255,255,0.08); color: #cbd5e1; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* 选择域名弹窗 */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.6);
+    display: none; align-items: center; justify-content: center;
+    padding: 20px; z-index: 50;
+  }
+  .overlay.show { display: flex; }
+  .modal {
+    background: #1e293b; border: 1px solid rgba(255,255,255,.12);
+    border-radius: 16px; width: 100%; max-width: 520px;
+    max-height: 70vh; overflow: auto; padding: 20px;
+  }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .modal-head h3 { font-size: 17px; }
+  .modal-close {
+    background: rgba(255,255,255,.1); color: #cbd5e1; border: none;
+    width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 16px;
+  }
+  .host-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 14px; border-radius: 12px;
+    background: rgba(255,255,255,.05); margin-bottom: 10px; cursor: pointer;
+  }
+  .host-row:hover { background: rgba(255,255,255,.1); }
+  .host-row .h-main { flex: 1; min-width: 0; }
+  .host-row .h-label { font-weight: 600; font-size: 15px; }
+  .host-row .h-url { font-size: 12px; color: #94a3b8; word-break: break-all; margin-top: 2px; }
+  .host-row .h-side { text-align: right; white-space: nowrap; }
+  .host-row .h-ms { font-size: 12px; color: #e2e8f0; font-weight: 600; }
+  .host-row .h-badge { font-size: 11px; color: #94a3b8; }
+
+  .notice {
+    margin-top: 24px; font-size: 13px; color: #94a3b8; line-height: 1.8;
+    background: rgba(251,191,36,0.06); border: 1px solid rgba(251,191,36,0.18);
+    border-radius: 12px; padding: 16px;
+  }
+  .notice b { color: #fbbf24; }
+  .notice ul { padding-left: 18px; margin-top: 6px; }
+  code { color: #7dd3fc; }
+
+  /* 检测进度条 */
+  .progress-box {
+    background: rgba(56,189,248,0.07);
+    border: 1px solid rgba(56,189,248,0.22);
+    border-radius: 14px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    display: none;
+  }
+  .progress-box.show { display: block; }
+  .progress-top {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 14px; margin-bottom: 10px; gap: 12px; flex-wrap: wrap;
+  }
+  .progress-title { color: #7dd3fc; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .spinner {
+    width: 13px; height: 13px; border-radius: 50%;
+    border: 2px solid rgba(125,211,252,.3); border-top-color: #7dd3fc;
+    animation: spin .8s linear infinite; flex: 0 0 auto;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress-eta { color: #94a3b8; font-size: 13px; }
+  .progress-eta b { color: #e2e8f0; }
+  .progress-track {
+    height: 6px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, #0ea5e9, #34d399);
+    transition: width .25s ease;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>站点连通检测</h1>
+    <p>自动定时检测，点条目选择域名入口访问</p>
+    <div class="last-update" id="lastUpdate">尚未检测</div>
+  </header>
+
+  <div class="progress-box" id="progressBox">
+    <div class="progress-top">
+      <span class="progress-title"><span class="spinner"></span><span id="progressText">正在检测，请等待检测完成…</span></span>
+      <span class="progress-eta" id="progressEta">预计剩余 -- 秒</span>
+    </div>
+    <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+  </div>
+
+  <div class="stats">
+    <div class="stat total">入口总数 <b id="stTotal">0</b></div>
+    <div class="stat ok">在线 <b id="stOk">0</b></div>
+    <div class="stat bad">离线 <b id="stBad">0</b></div>
+    <div class="stat timeout">超时 <b id="stTimeout">0</b></div>
+    <div class="stat avg">平均响应 <b id="stAvg">--</b></div>
+  </div>
+
+  <div id="groups"></div>
+
+  <div class="btn-row">
+    <button id="refreshBtn">立即重新检测</button>
+  </div>
+
+  <div class="notice">
+    <b>如何改网址 / 分类（编辑代码即可）</b>
+    <ul>
+      <li>每个服务下面可挂<b>多个域名入口</b>，在 <code>hosts</code> 里按 <code>{ label: '备注', url: '地址' }</code> 增删。</li>
+      <li>分类只能填：<code>海纳思</code>、<code>Windows 宝塔面板</code>、<code>飞牛</code>、<code>其他</code>；写别的归到「其他」。</li>
+      <li>地址可写 <code>https://</code> / <code>http://</code>，也可带端口，如 <code>http://1.2.3.4:8080</code>。</li>
+    </ul>
+    <b style="margin-top:10px;display:block;">说明与局限（纯静态前端）</b>
+    <ul>
+      <li>「响应网速」指浏览器收到响应的耗时（毫秒），不是带宽下载速度；数值越小越快。</li>
+      <li>基于 HTTP/HTTPS 请求判断连通性，<b>不是 ICMP ping</b>，也探测不了 TCP 端口是否开放。</li>
+      <li>只能检测 Web 服务；SSH(22)、MySQL(3306) 等非 Web 端口纯前端测不了，需要后端配合。</li>
+      <li>「在线」表示能连上并收到响应，不代表页面内容一定正常；结果受本机网络、目标防火墙与跨域策略影响。</li>
+    </ul>
+  </div>
+
+</div>
+
+<!-- 选择域名弹窗 -->
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modalTitle">选择访问入口</h3>
+      <button class="modal-close" id="modalClose">✕</button>
+    </div>
+    <div id="modalHosts"></div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+ *  要检测的服务列表：你以后只改这里就行
+ *  name  = 服务名称
+ *  group = 分类（海纳思 / Windows 宝塔面板 / 飞牛 / 其他）
+ *  hosts = 该服务的多个域名入口：{ label: '备注', url: '地址' }
+ * ============================================================ */
+/* 固定 4 个域名入口（顺序：主 / 次 / 第三 / 备用） */
+const DOMAINS = ['gw.201804.xyz', 'gw.yyxgzs.xyz', '4m86223o41.oicp.vip', 'gw.夜夜想.xyz'];
+const LABELS = ['主域名', '次域名', '第三域名', '备用域名'];
+function makeHosts(proto, port) {
+  return DOMAINS.map((d, i) => ({ label: LABELS[i], url: port ? `${proto}://${d}:${port}` : `${proto}://${d}` }));
+}
+
+// Windows 宝塔面板站点：[名称, 端口]
+const BAOTA_SITES = [
+  ['经典版易支付6020', '6020'],
+  ['在线客服6019', '6019'],
+  ['测试6013', '6013'],
+  ['短信6025', '6025'],
+  ['恋恋时光521停用', '521'],
+  ['短链接6026', '6026'],
+  ['情侣520', '520'],
+  ['用户管理6014', '6014'],
+  ['影视6024', '6024'],
+  ['博客6018', '6018'],
+  ['公网IP6011', '6011'],
+  ['导航6012', '6012'],
+  ['站长统计工具6015', '6015'],
+  ['易支付6017', '6017']
+];
+
+const TARGETS = [
+  // —— 海纳思 ——
+  { name: '海纳思', group: '海纳思', hosts: makeHosts('http', '7010') },
+
+  // —— Windows 宝塔面板 ——
+  ...BAOTA_SITES.map(([name, port]) => ({ name, group: 'Windows 宝塔面板', hosts: makeHosts('http', port) })),
+
+  // —— 飞牛 ——
+  { name: '飞牛 HTTP(5666)',  group: '飞牛', hosts: makeHosts('http',  '5666') },
+  { name: '飞牛 HTTPS(5667)', group: '飞牛', hosts: makeHosts('https', '5667') }
+
+  // —— 其他：暂无站点 ——
+];
+
+const GROUPS = ['海纳思', 'Windows 宝塔面板', '飞牛', '其他'];
+const TIMEOUT_MS = 5000;
+const AUTO_REFRESH_SEC = 30; // 自动刷新间隔（秒），设为 0 关闭
+
+/* ==================== 检测逻辑 ==================== */
+const groupsEl = document.getElementById('groups');
+const refreshBtn = document.getElementById('refreshBtn');
+const overlay = document.getElementById('overlay');
+const modalTitle = document.getElementById('modalTitle');
+const modalHosts = document.getElementById('modalHosts');
+const lastUpdateEl = document.getElementById('lastUpdate');
+const progressBox = document.getElementById('progressBox');
+const progressText = document.getElementById('progressText');
+const progressEta = document.getElementById('progressEta');
+const progressFill = document.getElementById('progressFill');
+let running = false;
+
+function normalizeGroup(g) { return GROUPS.includes(g) ? g : '其他'; }
+
+function probe(url) {
+  const started = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  return fetch(url, { mode: 'no-cors', method: 'GET', cache: 'no-store', signal: controller.signal })
+    .then(() => { clearTimeout(timer); return { status: 'ok', ms: Math.round(performance.now() - started) }; })
+    .catch((err) => {
+      clearTimeout(timer);
+      if (err && err.name === 'AbortError') return { status: 'timeout', ms: Math.round(performance.now() - started) };
+      return probeImage(url).then((r) => {
+        const ms = Math.round(performance.now() - started);
+        if (r.status === 'ok') return { status: 'ok', ms };
+        return r.status === 'timeout' ? { status: 'timeout', ms } : { status: 'bad', ms };
+      });
+    });
+}
+
+function probeImage(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const t = setTimeout(() => resolve({ status: 'timeout' }), TIMEOUT_MS);
+    img.onload = () => { clearTimeout(t); resolve({ status: 'ok' }); };
+    img.onerror = () => { clearTimeout(t); resolve({ status: 'bad' }); };
+    try { img.src = new URL(url).origin + '/favicon.ico?_=' + Date.now(); }
+    catch (e) { clearTimeout(t); resolve({ status: 'bad' }); }
+  });
+}
+
+function overallStatus(rs) {
+  if (rs.some(r => r.status === 'ok')) return 'ok';
+  if (rs.some(r => r.status === 'timeout')) return 'timeout';
+  return 'bad';
+}
+// 最快在线入口耗时
+function fastestMs(rs) {
+  const ok = rs.filter(r => r.status === 'ok' && typeof r.ms === 'number');
+  if (!ok.length) return null;
+  return Math.min(...ok.map(r => r.ms));
+}
+// 平均在线耗时
+function avgMs(rs) {
+  const ok = rs.filter(r => r.status === 'ok' && typeof r.ms === 'number');
+  if (!ok.length) return null;
+  return Math.round(ok.reduce((a, r) => a + r.ms, 0) / ok.length);
+}
+
+function buildGroupContainers() {
+  groupsEl.innerHTML = '';
+  const containers = {};
+  for (const g of GROUPS) {
+    const items = TARGETS.filter(t => normalizeGroup(t.group) === g);
+    if (!items.length) continue;
+    const box = document.createElement('div');
+    box.className = 'group';
+    box.innerHTML =
+      '<div class="group-title"><span>' + g + '</span>' +
+      '<span class="count"></span><span class="arrow">▶</span></div>' +
+      '<div class="list"></div>';
+    box.querySelector('.group-title').addEventListener('click', () => box.classList.toggle('open'));
+    groupsEl.appendChild(box);
+    containers[g] = { box, list: box.querySelector('.list'), count: box.querySelector('.count'), items };
+  }
+  return containers;
+}
+
+function addItem(container, target) {
+  const item = document.createElement('div');
+  item.className = 'item doing';
+  item.innerHTML =
+    '<span class="dot"></span>' +
+    '<div class="item-main">' +
+      '<div class="item-name"></div>' +
+      '<div class="item-hosts"></div>' +
+    '</div>' +
+    '<div class="item-meta"><span class="ms">--</span></div>' +
+    '<span class="badge doing">检测中</span>';
+  item.querySelector('.item-name').textContent = target.name;
+  item.querySelector('.item-hosts').textContent = target.hosts.length + ' 个入口';
+  container.list.appendChild(item);
+  return item;
+}
+
+function renderItem(item, hostResults) {
+  const status = overallStatus(hostResults);
+  const map = { ok: '在线', bad: '离线', timeout: '超时' };
+  item.className = 'item ' + status;
+  const badge = item.querySelector('.badge');
+  badge.className = 'badge ' + status;
+  badge.textContent = map[status];
+  const f = fastestMs(hostResults);
+  item.querySelector('.item-meta .ms').textContent = f === null ? '--' : f + ' ms';
+}
+
+function updateStats(results) {
+  document.getElementById('stTotal').textContent = results.length;
+  document.getElementById('stOk').textContent = results.filter(r => r.status === 'ok').length;
+  document.getElementById('stBad').textContent = results.filter(r => r.status === 'bad').length;
+  document.getElementById('stTimeout').textContent = results.filter(r => r.status === 'timeout').length;
+  const avg = avgMs(results);
+  document.getElementById('stAvg').textContent = avg === null ? '--' : avg + ' ms';
+}
+
+function openModal(target, hostResults) {
+  modalTitle.textContent = target.name + ' · 选择访问入口';
+  modalHosts.innerHTML = '';
+  target.hosts.forEach((host, i) => {
+    const r = hostResults[i] || { status: 'doing', ms: null };
+    const map = { ok: '在线', bad: '离线', timeout: '超时', doing: '检测中' };
+    const row = document.createElement('div');
+    row.className = 'host-row ' + r.status;
+    row.innerHTML =
+      '<span class="dot"></span>' +
+      '<div class="h-main">' +
+        '<div class="h-label"></div>' +
+        '<div class="h-url"></div>' +
+      '</div>' +
+      '<div class="h-side"><div class="h-ms"></div><div class="h-badge"></div></div>';
+    row.querySelector('.h-label').textContent = host.label;
+    row.querySelector('.h-url').textContent = host.url;
+    row.querySelector('.h-ms').textContent = r.ms === null ? '--' : r.ms + ' ms';
+    row.querySelector('.h-badge').textContent = map[r.status];
+    row.addEventListener('click', () => window.open(host.url, '_blank', 'noopener'));
+    modalHosts.appendChild(row);
+  });
+  overlay.classList.add('show');
+}
+
+function closeModal() { overlay.classList.remove('show'); }
+document.getElementById('modalClose').addEventListener('click', closeModal);
+overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+
+async function run() {
+  if (running) return;
+  running = true;
+  refreshBtn.disabled = true;
+
+  // ---- 进度初始化 ----
+  const totalTasks = TARGETS.reduce((n, t) => n + t.hosts.length, 0);
+  let doneTasks = 0;
+  const startTime = performance.now();
+  progressBox.classList.add('show');
+  progressFill.style.width = '0%';
+  progressText.textContent = '正在检测，请等待检测完成… 0/' + totalTasks;
+  progressEta.textContent = '预计剩余计算中…';
+
+  // 每完成一条入口后刷新进度与倒计时
+  function tickProgress() {
+    doneTasks++;
+    const elapsed = performance.now() - startTime;
+    const avg = elapsed / doneTasks;
+    const remainSec = Math.max(0, Math.round((avg * (totalTasks - doneTasks)) / 1000));
+    const percent = Math.round((doneTasks / totalTasks) * 100);
+    progressFill.style.width = percent + '%';
+    progressText.textContent = '正在检测，请等待检测完成… ' + doneTasks + '/' + totalTasks;
+    progressEta.innerHTML = '预计剩余 <b>' + remainSec + '</b> 秒';
+  }
+
+  const containers = buildGroupContainers();
+  const allResults = [];
+
+  for (const g of GROUPS) {
+    const c = containers[g];
+    if (!c) continue;
+    let okHosts = 0;
+    const groupResults = [];
+    const groupTotal = c.items.reduce((n, t) => n + t.hosts.length, 0);
+
+    for (const target of c.items) {
+      const item = addItem(c, target);
+      const hostResults = [];
+      for (const host of target.hosts) {
+        const r = await probe(host.url);
+        hostResults.push(r);
+        groupResults.push(r);
+        allResults.push(r);
+        if (r.status === 'ok') okHosts++;
+        updateStats(allResults);
+        tickProgress();
+      }
+      renderItem(item, hostResults);
+      item.addEventListener('click', () => openModal(target, hostResults));
+    }
+    const gAvg = avgMs(groupResults);
+    c.count.textContent = okHosts + '/' + groupTotal + ' 在线' + (gAvg === null ? '' : ' · 平均 ' + gAvg + ' ms');
+  }
+
+  // ---- 结束：显示完成状态后收起 ----
+  const totalSec = ((performance.now() - startTime) / 1000).toFixed(1);
+  progressFill.style.width = '100%';
+  progressText.textContent = '检测完成 ✓ 共 ' + totalTasks + ' 个入口';
+  progressEta.innerHTML = '总耗时 <b>' + totalSec + '</b> 秒';
+
+  const now = new Date();
+  lastUpdateEl.textContent = '上次检测：' + now.toLocaleTimeString('zh-CN', { hour12: false });
+  running = false;
+  refreshBtn.disabled = false;
+
+  setTimeout(() => { if (!running) progressBox.classList.remove('show'); }, 1800);
+}
+
+refreshBtn.addEventListener('click', run);
+window.addEventListener('load', () => {
+  run();
+  if (AUTO_REFRESH_SEC > 0) setInterval(run, AUTO_REFRESH_SEC * 1000);
+});
+</script>
+</body>
+</html>
+<!-- （注：内容由AI生成） -->
